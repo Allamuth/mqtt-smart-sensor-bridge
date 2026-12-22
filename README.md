@@ -44,22 +44,34 @@ Home Assistant auto-discovery:
 -p, --port PORT         MQTT broker port (default: 1883)
 -u, --user USERNAME     MQTT username
 -P, --password PASS     MQTT password
--t, --topic TOPIC       MQTT base topic
+-t, --topic TOPIC       MQTT runtime base topic (default
+                        mqtt-smart-sensor-bridge/host_<hostname>)
 -c, --cache-dir DIR     Cache directory (default: /var/cache/discover_sensors)
 -h, --help              Show help
+```
+
+### Discovery-only Options
+```
+-d, --discovery-topic TOPIC
+                        MQTT discovery base topic (default
+                        homeassistant/sensor/host_<hostname>)
 ```
 
 ## MQTT topic and payload contract
 
 For each drive `<drive>` (e.g. `sda`) and SMART attribute `<attr>` (e.g.
-`194`), relative to the base topic (default
-`homeassistant/sensor/host_<hostname>`):
+`194`), the topics are divided between two bases:
 
-| Topic                            | Payload                      | Retained |
-|----------------------------------|------------------------------|----------|
-| `<base>/<drive>_<attr>/config`   | HA discovery JSON            | yes      |
-| `<base>/<drive>_<attr>/state`    | `{"value": "<raw value>"}`   | no       |
-| `<base>/<drive>_<attr>/available`| `online` / `offline`         | see below|
+- `runtime-base` (default `mqtt-smart-sensor-bridge/host_<hostname>`) is
+  set by `-t` in both scripts.
+- `discovery-base` (default `homeassistant/sensor/host_<hostname>`) is set
+  by `-d` in `discover_sensors.sh`.
+
+| Topic                                      | Payload                      | Retained |
+|--------------------------------------------|------------------------------|----------|
+| `<discovery-base>/<drive>_<attr>/config`   | HA discovery JSON            | yes      |
+| `<runtime-base>/<drive>_<attr>/state`      | `{"value": "<raw value>"}`   | no       |
+| `<runtime-base>/<drive>_<attr>/available`  | `online` / `offline`         | see below|
 
 Responsibilities:
 
@@ -75,6 +87,13 @@ Responsibilities:
   fields. The drive serial is carried in `device.identifiers` and
   `device.serial_number`. `device.serial_number` requires Home Assistant
   2024.2 or newer.
+
+The discovery config's `state_topic` and availability topic use
+`runtime-base`. Use the same `-t` value for both scripts. After changing
+`-t`, re-run `discover_sensors.sh` so Home Assistant receives the updated
+topics. Keep `-d` unchanged to reuse existing entities. If you previously
+used `discover_sensors.sh -t` to customize the discovery topic, move that
+value to `-d` instead.
 
 Because `publish_sensors.sh` depends on the cache written by
 `discover_sensors.sh`, run discovery first (at least once; typically at
@@ -168,11 +187,12 @@ the config.
 
 Removing an attribute from the config (or replacing a drive) leaves the
 old Home Assistant entity behind. Clear it by publishing an empty
-retained payload to the entity's config topic:
+retained payload to the entity's config topic, using the configured
+`-d` discovery base:
 
 ```bash
 mosquitto_pub -h <broker> \
-  -t "homeassistant/sensor/host_<hostname>/<drive>_<attr>/config" -n -r
+  -t "<discovery-base>/<drive>_<attr>/config" -n -r
 ```
 
 ## Testing

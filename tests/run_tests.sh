@@ -44,7 +44,8 @@ export SENSORS_DEV_DIR="$DEV_DIR"
 # five fixture drives.
 export SENSOR_CONFIG_FILE="${ROOT_DIR}/config/sensors_config.example.json"
 
-BASE_TOPIC="${TEST_BASE_TOPIC:-homeassistant/sensor/host_testhost}"
+DISCOVERY_BASE_TOPIC="${TEST_DISCOVERY_BASE_TOPIC:-homeassistant/sensor/host_testhost}"
+RUNTIME_BASE_TOPIC="${TEST_RUNTIME_BASE_TOPIC:-mqtt-smart-sensor-bridge/host_testhost}"
 TEST_MQTT_PORT="${TEST_MQTT_PORT:-18884}"
 MOCKS="${SCRIPT_DIR}/mocks"
 
@@ -115,7 +116,8 @@ for dev in sda sdb sdc sdd sde; do
   : > "${DEV_DIR}/${dev}"
 done
 
-bash "${ROOT_DIR}/discover_sensors.sh" -c "$CACHE_DIR" -t "$BASE_TOPIC" \
+bash "${ROOT_DIR}/discover_sensors.sh" -c "$CACHE_DIR" \
+  -t "$RUNTIME_BASE_TOPIC" -d "$DISCOVERY_BASE_TOPIC" \
   2>"${TMP_DIR}/discover.err" || fail "discover_sensors.sh exited nonzero"
 
 CACHE_FILE="${CACHE_DIR}/drives.cache"
@@ -176,6 +178,14 @@ while IFS= read -r payload; do
   ' <<< "$payload" > /dev/null; then
     fail "discovery config contains empty optional field, invalid serial field, or mismatched serial_number: $payload"
   fi
+  config_state_topic="$(jq -r '.state_topic // ""' <<< "$payload")" \
+    || fail "invalid discovery JSON: $payload"
+  config_avail_topic="$(jq -r '.availability[0].topic // ""' <<< "$payload")" \
+    || fail "invalid discovery JSON: $payload"
+  [[ "$config_state_topic" == "${RUNTIME_BASE_TOPIC}/"* ]] \
+    || fail "discovery config state topic is not under the runtime base: $payload"
+  [[ "$config_avail_topic" == "${RUNTIME_BASE_TOPIC}/"* ]] \
+    || fail "discovery config availability topic is not under the runtime base: $payload"
   dc="$(jq -r '.device_class // ""' <<< "$payload")" \
     || fail "invalid discovery JSON: $payload"
   [[ -z "$dc" ]] && continue
@@ -209,7 +219,7 @@ printf '{ "version": 1, "drives": [ { "match": { "model": "m" },\n  "typo_key": 
 BAD_CACHE_DIR="${TMP_DIR}/cache_badcfg"
 mkdir -p "$BAD_CACHE_DIR"
 if SENSOR_CONFIG_FILE="$BAD_CFG" bash "${ROOT_DIR}/discover_sensors.sh" \
-    -c "$BAD_CACHE_DIR" -t "$BASE_TOPIC" \
+    -c "$BAD_CACHE_DIR" -t "$RUNTIME_BASE_TOPIC" -d "$DISCOVERY_BASE_TOPIC" \
     2>"${TMP_DIR}/discover_badcfg.err"; then
   fail "discover with invalid config exited zero"
 fi
@@ -229,7 +239,7 @@ echo "=== Phase 1c: unreadable drives abort discover ==="
 NOFIX_MOCKS="${TMP_DIR}/mocks-nofixtures"
 mkdir -p "$NOFIX_MOCKS" "${TMP_DIR}/cache_nofix"
 if MOCKS_DIR="$NOFIX_MOCKS" bash "${ROOT_DIR}/discover_sensors.sh" \
-    -c "${TMP_DIR}/cache_nofix" -t "$BASE_TOPIC" \
+    -c "${TMP_DIR}/cache_nofix" -t "$RUNTIME_BASE_TOPIC" -d "$DISCOVERY_BASE_TOPIC" \
     2>"${TMP_DIR}/discover_nofix.err"; then
   fail "discover with unreadable drives exited zero"
 fi
@@ -254,7 +264,7 @@ printf 'sdz|FakeDisk|FAKE000|1 TB|hdd|5,194\n' >> "$CACHE_FILE"
 printf 'this-is-not-a-record\n' >> "$CACHE_FILE"
 
 : > "$PUB_LOG"
-bash "${ROOT_DIR}/publish_sensors.sh" -c "$CACHE_DIR" -t "$BASE_TOPIC" \
+bash "${ROOT_DIR}/publish_sensors.sh" -c "$CACHE_DIR" -t "$RUNTIME_BASE_TOPIC" \
   2>"${TMP_DIR}/publish.err" || fail "publish_sensors.sh exited nonzero"
 
 #######################################
@@ -272,7 +282,7 @@ non_numeric=""
 while IFS='|' read -r drive _ _ _ _ attrs _; do
   for spec in ${attrs//,/ }; do
     attr="${spec%%:*}"
-    avail_topic="${BASE_TOPIC}/${drive}_${attr}/available"
+    avail_topic="${RUNTIME_BASE_TOPIC}/${drive}_${attr}/available"
     if [[ "$drive" == "sdz" || ( "$drive" == "sdd" && "$attr" == "177" ) ]]; then
       expect_message "-h localhost -p 1883 -t ${avail_topic} -m offline -q 1 -r"
       offline_count=$((offline_count + 1))
@@ -282,7 +292,7 @@ while IFS='|' read -r drive _ _ _ _ attrs _; do
     raw="$(raw_of "$drive" "$spec")"
     [[ -n "$raw" ]] || fail "no raw value found for $drive attr $attr"
 
-    state_topic="${BASE_TOPIC}/${drive}_${attr}/state"
+    state_topic="${RUNTIME_BASE_TOPIC}/${drive}_${attr}/state"
     expect_message "-h localhost -p 1883 -t ${state_topic} -m $(payload_of "$raw") -q 1"
     expect_message "-h localhost -p 1883 -t ${avail_topic} -m online -q 1"
     state_count=$((state_count + 1))
@@ -298,7 +308,7 @@ done < "${TMP_DIR}/drives.cache.pristine"
 # Injected offline expectations, not part of the pristine cache:
 # sdd_177 (attr missing on drive), sdz_5 + sdz_194 (unreadable drive)
 for topic in sdd_177 sdz_5 sdz_194; do
-  expect_message "-h localhost -p 1883 -t ${BASE_TOPIC}/${topic}/available -m offline -q 1 -r"
+  expect_message "-h localhost -p 1883 -t ${RUNTIME_BASE_TOPIC}/${topic}/available -m offline -q 1 -r"
   offline_count=$((offline_count + 1))
 done
 
@@ -339,7 +349,7 @@ grep -q '9:bogus' "$BAD_CACHE_DIR/drives.cache" \
   || fail "bad-spec test setup failed (no 9:bogus in cache)"
 
 : > "$PUB_LOG"
-bash "${ROOT_DIR}/publish_sensors.sh" -c "$BAD_CACHE_DIR" -t "$BASE_TOPIC" \
+bash "${ROOT_DIR}/publish_sensors.sh" -c "$BAD_CACHE_DIR" -t "$RUNTIME_BASE_TOPIC" \
   2>"${TMP_DIR}/publish_badspec.err" \
   || fail "publish with malformed spec exited nonzero"
 
@@ -349,11 +359,11 @@ grep -q "WARNING: malformed attribute spec '9:bogus', skipping" \
 grep -q "WARNING: malformed attribute spec 'xx:', skipping" \
   "${TMP_DIR}/publish_badspec.err" \
   || fail "malformed spec xx: not reported: $(cat "${TMP_DIR}/publish_badspec.err")"
-if grep -qE "${BASE_TOPIC}/sda_(9|xx)/" "$PUB_LOG"; then
+if grep -qE "${RUNTIME_BASE_TOPIC}/sda_(9|xx)/" "$PUB_LOG"; then
   fail "malformed spec produced MQTT messages for sda_9/sda_xx"
 fi
 expect_message \
-  "-h localhost -p 1883 -t ${BASE_TOPIC}/sda_5/state -m $(payload_of "$(raw_of sda 5)") -q 1"
+  "-h localhost -p 1883 -t ${RUNTIME_BASE_TOPIC}/sda_5/state -m $(payload_of "$(raw_of sda 5)") -q 1"
 pass "publish: malformed cache spec skipped loudly, rest of drive unaffected"
 
 echo "=== Phase 2c: all drives unreadable aborts publish ==="
@@ -365,7 +375,7 @@ echo "=== Phase 2c: all drives unreadable aborts publish ==="
 printf 'sdq|FakeDisk1|FAKE001|1 TB|hdd|5,194\n' > "$CACHE_FILE"
 printf 'sdr|FakeDisk2|FAKE002|1 TB|hdd|5,194\n' >> "$CACHE_FILE"
 : > "$PUB_LOG"
-bash "${ROOT_DIR}/publish_sensors.sh" -c "$CACHE_DIR" -t "$BASE_TOPIC" \
+bash "${ROOT_DIR}/publish_sensors.sh" -c "$CACHE_DIR" -t "$RUNTIME_BASE_TOPIC" \
   2>"${TMP_DIR}/publish_nofix.err" \
   && fail "publish with all drives unreadable exited zero"
 grep -q "Error: smartctl returned no data for any of the 2 cached drive" \
@@ -397,16 +407,16 @@ sed -i '/^sdd|/ s/,194,197/,194,177,197/' "$CACHE_FILE"
 printf 'sdz|FakeDisk|FAKE000|1 TB|hdd|5,194\n' >> "$CACHE_FILE"
 
 bash "${ROOT_DIR}/publish_sensors.sh" -b localhost -p "$PORT" \
-  -c "$CACHE_DIR" -t "$BASE_TOPIC" 2>>"${TMP_DIR}/publish.err" \
+  -c "$CACHE_DIR" -t "$RUNTIME_BASE_TOPIC" 2>>"${TMP_DIR}/publish.err" \
   || fail "publish against broker exited nonzero"
 
 # Retained messages after the run: only the offline publications must be
 # retained; online and state messages are sent without retain.
-RETAINED="$(mosquitto_sub -h localhost -p "$PORT" -t "${BASE_TOPIC}/#" \
+RETAINED="$(mosquitto_sub -h localhost -p "$PORT" -t "${RUNTIME_BASE_TOPIC}/#" \
   -F '%r %t %p' -W 2 || true)"
 
 for topic in sdd_177 sdz_5 sdz_194; do
-  grep -q "^1 ${BASE_TOPIC}/${topic}/available offline$" <<< "$RETAINED" \
+  grep -q "^1 ${RUNTIME_BASE_TOPIC}/${topic}/available offline$" <<< "$RETAINED" \
     || fail "retained offline missing for ${topic}: $(echo "$RETAINED" | grep "$topic" || echo none)"
 done
 retained_count="$(grep -c '^1 ' <<< "$RETAINED" || true)"
@@ -418,11 +428,11 @@ pass "broker: offline messages are retained, everything else is not"
 # Discovery round-trip on the same broker
 restore_cache
 bash "${ROOT_DIR}/discover_sensors.sh" -b localhost -p "$PORT" \
-  -c "$CACHE_DIR" -t "$BASE_TOPIC" 2>>"${TMP_DIR}/discover.err" \
-  || fail "discover against broker exited nonzero"
+  -c "$CACHE_DIR" -t "$RUNTIME_BASE_TOPIC" -d "$DISCOVERY_BASE_TOPIC" \
+  2>>"${TMP_DIR}/discover.err" || fail "discover against broker exited nonzero"
 
 CONFIG_COUNT="$(mosquitto_sub -h localhost -p "$PORT" \
-  -t "${BASE_TOPIC}/+/config" -F '%t' -W 2 | sort -u | wc -l || true)"
+  -t "${DISCOVERY_BASE_TOPIC}/+/config" -F '%t' -W 2 | sort -u | wc -l || true)"
 EXPECTED_CONFIGS=0
 while IFS='|' read -r _ _ _ _ _ attrs; do
   EXPECTED_CONFIGS=$((EXPECTED_CONFIGS + $(wc -w <<< "${attrs//,/ }")))
@@ -443,22 +453,22 @@ expect_config() {
 }
 
 # h duration class variant (attr 9 with h+m+s raw, normalized by publish)
-expect_config "${BASE_TOPIC}/sde_9/config" \
+expect_config "${DISCOVERY_BASE_TOPIC}/sde_9/config" \
   '.device_class == "duration" and .unit_of_measurement == "h"'
 # temperature class (attr 190, the non-194 temperature variant on sdc)
-expect_config "${BASE_TOPIC}/sdc_190/config" \
+expect_config "${DISCOVERY_BASE_TOPIC}/sdc_190/config" \
   '.device_class == "temperature" and .unit_of_measurement == "°C"'
 # config-driven: ms duration class variant (attr 3 Spin_Up_Time, WD Red)
-expect_config "${BASE_TOPIC}/sdd_3/config" \
+expect_config "${DISCOVERY_BASE_TOPIC}/sdd_3/config" \
   '.device_class == "duration" and .unit_of_measurement == "ms"'
 # config-driven: percentage unit, no device class (Intel 232)
-expect_config "${BASE_TOPIC}/sdc_232/config" \
+expect_config "${DISCOVERY_BASE_TOPIC}/sdc_232/config" \
   '(has("device_class") | not) and .unit_of_measurement == "%" and (.device | has("serial") | not) and .device.serial_number == .device.identifiers[0]'
 # config-driven: data_size class with bytes unit (Kingston 241)
-expect_config "${BASE_TOPIC}/sdb_241/config" \
+expect_config "${DISCOVERY_BASE_TOPIC}/sdb_241/config" \
   '.device_class == "data_size" and .unit_of_measurement == "B"'
 # config-driven: hours transform on 240 (IronWolf)
-expect_config "${BASE_TOPIC}/sde_240/config" \
+expect_config "${DISCOVERY_BASE_TOPIC}/sde_240/config" \
   '.device_class == "duration" and .unit_of_measurement == "h"'
 
 pass "broker: device_class/unit correct for duration and temperature variants"

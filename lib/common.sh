@@ -2,7 +2,7 @@
 # lib/common.sh - Shared functions for MQTT sensor bridge scripts.
 # Expects the caller to have set (or accepted defaults of):
 #   MQTT_BROKER, MQTT_PORT, MQTT_USER, MQTT_PASSWORD,
-#   MQTT_DISCOVERY_BASE_TOPIC, CACHE_DIR, HOST_NAME
+#   MQTT_RUNTIME_BASE_TOPIC, MQTT_DISCOVERY_BASE_TOPIC, CACHE_DIR, HOST_NAME
 
 [[ -n "${_MQTT_SENSORS_LIB_SOURCED:-}" ]] && return 0
 readonly _MQTT_SENSORS_LIB_SOURCED=1
@@ -13,6 +13,7 @@ MQTT_PORT="${MQTT_PORT:-1883}"
 MQTT_USER="${MQTT_USER:-}"
 MQTT_PASSWORD="${MQTT_PASSWORD:-}"
 HOST_NAME="${HOST_NAME:-$(hostname | tr '-' '_')}"
+MQTT_RUNTIME_BASE_TOPIC="${MQTT_RUNTIME_BASE_TOPIC:-mqtt-smart-sensor-bridge/host_${HOST_NAME}}"
 MQTT_DISCOVERY_BASE_TOPIC="${MQTT_DISCOVERY_BASE_TOPIC:-homeassistant/sensor/host_${HOST_NAME}}"
 CACHE_DIR="${CACHE_DIR:-/var/cache/discover_sensors}"
 
@@ -90,13 +91,16 @@ check_MQTT_broker() {
 #######################################
 # Publish a sensor value to MQTT broker.
 # Globals: MQTT_BROKER MQTT_PORT MQTT_USER MQTT_PASSWORD
-# Arguments: $1 topic_suffix, $2 value, $3 retained (true/1)
+#          MQTT_DISCOVERY_BASE_TOPIC (default base)
+# Arguments: $1 topic_suffix, $2 value, $3 retained (true/1),
+#            $4 base_topic (optional; defaults to the discovery base)
 #######################################
 publish_mqtt() {
   local topic_suffix="$1"
   local value="$2"
   local retained="$3"
-  local full_topic="${MQTT_DISCOVERY_BASE_TOPIC}${topic_suffix}"
+  local base_topic="${4:-$MQTT_DISCOVERY_BASE_TOPIC}"
+  local full_topic="${base_topic}${topic_suffix}"
 
   # Build the command as an array: no empty-argument bug, no word splitting
   local -a cmd=(mosquitto_pub -h "$MQTT_BROKER" -p "$MQTT_PORT"
@@ -116,6 +120,7 @@ publish_mqtt() {
 #   None (uses publish_mqtt which uses MQTT globals)
 # Arguments:
 #   $1 - topic_suffix: The suffix to append to the base MQTT topic.
+#   $2 - base_topic: Optional base; defaults to the discovery base.
 # Outputs:
 #   Publishes "online" to the ../available topic with retained=false.
 # Returns:
@@ -123,7 +128,8 @@ publish_mqtt() {
 #######################################
 publish_sensor_available() {
   local topic_suffix="$1"
-  publish_mqtt "$topic_suffix" "online" "false"
+  local base_topic="${2:-$MQTT_DISCOVERY_BASE_TOPIC}"
+  publish_mqtt "$topic_suffix" "online" "false" "$base_topic"
 }
 
 #######################################
@@ -132,6 +138,7 @@ publish_sensor_available() {
 #   None (uses publish_mqtt which uses MQTT globals)
 # Arguments:
 #   $1 - topic_suffix: The suffix to append to the base MQTT topic.
+#   $2 - base_topic: Optional base; defaults to the discovery base.
 # Outputs:
 #   Publishes "offline" to the ../available topic with retained=true.
 # Returns:
@@ -139,5 +146,6 @@ publish_sensor_available() {
 #######################################
 publish_sensor_unavailable() {
   local topic_suffix="$1"
-  publish_mqtt "$topic_suffix" "offline" "true"
+  local base_topic="${2:-$MQTT_DISCOVERY_BASE_TOPIC}"
+  publish_mqtt "$topic_suffix" "offline" "true" "$base_topic"
 }

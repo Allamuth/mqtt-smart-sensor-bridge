@@ -12,8 +12,9 @@
 #   -p, --port PORT       MQTT broker port (default: 1883)
 #   -u, --user USERNAME   MQTT username
 #   -P, --password PASS   MQTT password
-#   -t, --topic TOPIC     MQTT base topic
-#   -c, --cache-dir DIR   Cache directory (default: /var/cache/discover_sensors)
+#   -t, --topic TOPIC       MQTT runtime base topic (default
+#                           mqtt-smart-sensor-bridge/host_<hostname>)
+#   -c, --cache-dir DIR     Cache directory (default: /var/cache/discover_sensors)
 #   -h, --help            Show this help message
 #
 #######################################
@@ -48,7 +49,7 @@ while [[ $# -gt 0 ]]; do
             shift 2
             ;;
         -t|--topic)
-            MQTT_DISCOVERY_BASE_TOPIC="$2"
+            MQTT_RUNTIME_BASE_TOPIC="$2"
             shift 2
             ;;
         -c|--cache-dir)
@@ -68,7 +69,7 @@ while [[ $# -gt 0 ]]; do
 done
 
 # Readonly configuration (can be overridden by CLI args above)
-readonly MQTT_BROKER MQTT_PORT MQTT_USER MQTT_PASSWORD MQTT_DISCOVERY_BASE_TOPIC CACHE_DIR
+readonly MQTT_BROKER MQTT_PORT MQTT_USER MQTT_PASSWORD MQTT_RUNTIME_BASE_TOPIC CACHE_DIR
 
 #######################################
 # Load the drives cache written by discover_sensors.sh.
@@ -138,7 +139,7 @@ parse_drive_record() {
 # This is the main function that orchestrates SMART reading,
 # value extraction and MQTT publishing.
 # Globals:
-#   MQTT_DISCOVERY_BASE_TOPIC
+#   MQTT_RUNTIME_BASE_TOPIC
 #   CACHED_DRIVES
 # Arguments:
 #   None
@@ -368,7 +369,7 @@ handle_publish() {
   #######################################
   # Publish one sensor reading as JSON and mark the sensor available.
   # Globals:
-  #   None (uses publish_mqtt / publish_sensor_available from common.sh)
+  #   MQTT_RUNTIME_BASE_TOPIC
   # Arguments:
   #   $1 - drive_path: Drive path without /dev/ prefix (e.g. sda).
   #   $2 - attr_id: SMART attribute ID.
@@ -386,8 +387,8 @@ handle_publish() {
     local payload
 
     payload="$(jq -nc --arg value "$value" '{"value": $value}')"
-    publish_mqtt "/${drive_path}_${attr_id}/state" "$payload" "false"
-    publish_sensor_available "/${drive_path}_${attr_id}/available"
+    publish_mqtt "/${drive_path}_${attr_id}/state" "$payload" "false" "$MQTT_RUNTIME_BASE_TOPIC"
+    publish_sensor_available "/${drive_path}_${attr_id}/available" "$MQTT_RUNTIME_BASE_TOPIC"
   }
 
   #######################################
@@ -395,7 +396,7 @@ handle_publish() {
   # Only the availability topic is set to offline (retained); no state
   # message is published, so HA shows the sensor as unavailable.
   # Globals:
-  #   None (uses publish_sensor_unavailable from common.sh)
+  #   MQTT_RUNTIME_BASE_TOPIC
   # Arguments:
   #   $1 - drive_path: Drive path without /dev/ prefix (e.g. sda).
   #   $2 - attr_list: Space-separated attribute specs; topics use the
@@ -413,7 +414,7 @@ handle_publish() {
 
     for spec in $attr_list; do
       attr_id="${spec%%:*}"
-      publish_sensor_unavailable "/${drive_path}_${attr_id}/available"
+      publish_sensor_unavailable "/${drive_path}_${attr_id}/available" "$MQTT_RUNTIME_BASE_TOPIC"
       echo "Marked ${drive_path} attr ${attr_id} offline" >&2
     done
   }

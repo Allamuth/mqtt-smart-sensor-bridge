@@ -38,6 +38,8 @@ mosquitto on port 18884.
 - Discovery configs omit empty `device_class` and `unit_of_measurement`
   fields. The serial is carried in both `device.identifiers` and
   `device.serial_number`; tests verify that the two values match.
+- Discovery configs are published under the discovery base, while their
+  `state_topic` and availability topics are checked against the runtime base.
 
 ### Phase 1b - invalid config aborts discover
 
@@ -80,11 +82,12 @@ mosquitto on port 18884.
 ### Phase 3 - end-to-end against a real mosquitto (--broker)
 
 - The same publish run executes against a temporary local mosquitto;
-  a `mosquitto_sub -F '%r %t %p'` snapshot proves that **only** the
-  offline messages carry the retain flag (3 messages), state and online
-  do not.
+  a `mosquitto_sub -F '%r %t %p'` snapshot on the runtime base proves that
+  **only** the offline messages carry the retain flag (3 messages), state
+  and online do not.
 - A discovery round on the same broker delivers exactly one config
-  message per cached sensor (count computed from the cache).
+  message per cached sensor on the discovery base (count computed from
+  the cache).
 - Spot checks assert `device_class`/`unit` of the published discovery
   configs for the duration/temperature variants (hard-coded 9 and 190)
   and the config-driven attributes (sdd 3 ms, sdc 232 %, sdb 241 B,
@@ -139,7 +142,8 @@ All mocks live in `tests/bin` and are put first in `PATH` by the runner.
 | `PUB_PASSTHROUGH=1` | runner (Phase 3) | Makes the recording stub `exec` the real `/usr/bin/mosquitto_pub`, so broker mode uses the same `PATH` without un-mocking `smartctl`. |
 | `MOCK_NC_EXIT` | test cases | Force the broker check to fail. |
 | `TEST_MQTT_PORT` | user | Port for the temporary Phase 3 broker (default 18884). Set when the default port is occupied. |
-| `TEST_BASE_TOPIC` | user | Base topic used for all test publications (default `homeassistant/sensor/host_testhost`). Set to isolate runs from each other. |
+| `TEST_DISCOVERY_BASE_TOPIC` | user | Discovery base used for test config publications (default `homeassistant/sensor/host_testhost`). Set to isolate runs from each other. |
+| `TEST_RUNTIME_BASE_TOPIC` | user | Runtime base used for test state and availability publications (default `mqtt-smart-sensor-bridge/host_testhost`). Set to isolate runs from each other. |
 
 ## Fixture data (`tests/mocks`)
 

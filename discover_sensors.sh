@@ -11,8 +11,12 @@
 #   -p, --port PORT       MQTT broker port (default: 1883)
 #   -u, --user USERNAME   MQTT username
 #   -P, --password PASS   MQTT password
-#   -t, --topic TOPIC     MQTT discovery base topic
-#   -c, --cache-dir DIR   Cache directory (default: /var/cache/discover_sensors)
+#   -t, --topic TOPIC       MQTT runtime base topic (default
+#                           mqtt-smart-sensor-bridge/host_<hostname>)
+#   -d, --discovery-topic TOPIC
+#                           MQTT discovery base topic (default
+#                           homeassistant/sensor/host_<hostname>)
+#   -c, --cache-dir DIR     Cache directory (default: /var/cache/discover_sensors)
 #   -h, --help            Show this help message
 #
 #######################################
@@ -47,6 +51,10 @@ while [[ $# -gt 0 ]]; do
       shift 2
       ;;
     -t|--topic)
+      MQTT_RUNTIME_BASE_TOPIC="$2"
+      shift 2
+      ;;
+    -d|--discovery-topic)
       MQTT_DISCOVERY_BASE_TOPIC="$2"
       shift 2
       ;;
@@ -67,7 +75,7 @@ while [[ $# -gt 0 ]]; do
 done
 
 # Readonly configuration (can be overridden by CLI args above)
-readonly MQTT_BROKER MQTT_PORT MQTT_USER MQTT_PASSWORD MQTT_DISCOVERY_BASE_TOPIC CACHE_DIR
+readonly MQTT_BROKER MQTT_PORT MQTT_USER MQTT_PASSWORD MQTT_RUNTIME_BASE_TOPIC MQTT_DISCOVERY_BASE_TOPIC CACHE_DIR
 
 # Generic SMART attributes, detected for every drive type. Everything
 # vendor-specific is configured via sensors config (SENSOR_CONFIG_FILE)
@@ -156,7 +164,7 @@ init_caches() {
 #######################################
 # Publish a discovery message to MQTT for Home Assistant auto-discovery.
 # Globals:
-#   None (uses publish_mqtt which uses MQTT globals)
+#   MQTT_DISCOVERY_BASE_TOPIC
 # Arguments:
 #   $1 - topic_suffix: The config topic suffix.
 #   $2 - message: The JSON discovery message.
@@ -168,7 +176,7 @@ init_caches() {
 publish_discovery() {
   local topic_suffix="$1"
   local message="$2"
-  publish_mqtt "$topic_suffix" "$message" "true"
+  publish_mqtt "$topic_suffix" "$message" "true" "$MQTT_DISCOVERY_BASE_TOPIC"
 }
 
 #######################################
@@ -177,6 +185,7 @@ publish_discovery() {
 # SMART attribute detection, change detection, and MQTT publishing.
 # Globals:
 #   HOST_NAME
+#   MQTT_RUNTIME_BASE_TOPIC
 #   MQTT_DISCOVERY_BASE_TOPIC
 #   CACHE_DIR
 #   COMMON_ATTRS
@@ -590,6 +599,7 @@ handle_drives() {
   # unchecked (the user owns them; see README).
   # Globals:
   #   HOST_NAME
+  #   MQTT_RUNTIME_BASE_TOPIC
   #   MQTT_DISCOVERY_BASE_TOPIC
   #   CURRENT_DRIVES
   #   COMMON_ATTRS
@@ -658,8 +668,8 @@ handle_drives() {
         fi
 
         # Create different topics needed for state, availability and config
-        local state_topic="${MQTT_DISCOVERY_BASE_TOPIC}/${drive_path}_${attr_id}/state"
-        local avail_topic="${MQTT_DISCOVERY_BASE_TOPIC}/${drive_path}_${attr_id}/available"
+        local state_topic="${MQTT_RUNTIME_BASE_TOPIC}/${drive_path}_${attr_id}/state"
+        local avail_topic="${MQTT_RUNTIME_BASE_TOPIC}/${drive_path}_${attr_id}/available"
 
         message=$(jq -n \
           --arg name "${drive_path} ${attr_name//_/ }" \
@@ -698,7 +708,7 @@ handle_drives() {
   # Publish sensors which are not available anymore by setting their
   # availability topic as offline.
   # Globals:
-  #   MQTT_DISCOVERY_BASE_TOPIC
+  #   MQTT_RUNTIME_BASE_TOPIC
   #   MISSING_DRIVES_RECORDS
   #   MISSING_ATTRS_BY_DRIVE
   # Arguments:
@@ -715,7 +725,7 @@ handle_drives() {
 
       for spec in ${attributes//,/ }; do
         local attr_id="${spec%%:*}"
-        publish_sensor_unavailable "/${drive_path}_${attr_id}/available"
+        publish_sensor_unavailable "/${drive_path}_${attr_id}/available" "$MQTT_RUNTIME_BASE_TOPIC"
         echo "${drive_path}_${attr_id} not available"
       done
     done
@@ -723,7 +733,7 @@ handle_drives() {
     # Handle missing attributes on existing drives
     for drive_path in "${!MISSING_ATTRS_BY_DRIVE[@]}"; do
       for attr_id in ${MISSING_ATTRS_BY_DRIVE[$drive_path]}; do
-        publish_sensor_unavailable "/${drive_path}_${attr_id}/available"
+        publish_sensor_unavailable "/${drive_path}_${attr_id}/available" "$MQTT_RUNTIME_BASE_TOPIC"
         echo "${drive_path}_${attr_id} not available"
       done
     done
