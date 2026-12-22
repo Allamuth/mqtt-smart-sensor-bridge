@@ -676,17 +676,17 @@ handle_drives() {
             unique_id: $uid,
             state_topic: $st,
             value_template: "{{ value_json.value }}",
-            unit_of_measurement: $uom,
-            device_class: $dc,
             state_class: "measurement",
             availability: [{topic: $av}],
             device: {
               identifiers: [$serial_number],
               name: ("Drive " + $drive_path),
               model: $model,
-              serial: $serial_number
+              serial_number: $serial_number
             }
-          }')
+          }
+          + (if $dc != "" then {device_class: $dc} else {} end)
+          + (if $uom != "" then {unit_of_measurement: $uom} else {} end)')
         # Publish config as suffix relative to the base topic; the
         # state/availability topics inside the JSON payload stay absolute.
         publish_discovery "/${drive_path}_${attr_id}/config" "$message"

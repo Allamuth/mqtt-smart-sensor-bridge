@@ -71,6 +71,10 @@ Responsibilities:
 - If a drive becomes unreadable or an attribute disappears, `publish_sensors.sh`
   marks the affected sensors `offline` (retained) until they report again.
 - Home Assistant reads the state via `value_template: {{ value_json.value }}`.
+- Discovery configs omit empty `device_class` and `unit_of_measurement`
+  fields. The drive serial is carried in `device.identifiers` and
+  `device.serial_number`. `device.serial_number` requires Home Assistant
+  2024.2 or newer.
 
 Because `publish_sensors.sh` depends on the cache written by
 `discover_sensors.sh`, run discovery first (at least once; typically at

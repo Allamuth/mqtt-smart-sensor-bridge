@@ -35,6 +35,9 @@ mosquitto on port 18884.
   entry that defines it.
 - Every published discovery config's `device_class` is a valid HA MQTT
   sensor device_class (test-level check against a curated list).
+- Discovery configs omit empty `device_class` and `unit_of_measurement`
+  fields. The serial is carried in both `device.identifiers` and
+  `device.serial_number`; tests verify that the two values match.
 
 ### Phase 1b - invalid config aborts discover
 

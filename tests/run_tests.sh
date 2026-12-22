@@ -167,6 +167,15 @@ dc_count=0
 # stub logs them verbatim, so reconstruct each message (from "-m " up
 # to the trailing "-q 1 -r") before parsing it with jq.
 while IFS= read -r payload; do
+  if jq -e '
+    .device_class == "" or
+    .unit_of_measurement == "" or
+    (.device | has("serial")) or
+    (.device.serial_number // "") == "" or
+    (.device.serial_number != .device.identifiers[0])
+  ' <<< "$payload" > /dev/null; then
+    fail "discovery config contains empty optional field, invalid serial field, or mismatched serial_number: $payload"
+  fi
   dc="$(jq -r '.device_class // ""' <<< "$payload")" \
     || fail "invalid discovery JSON: $payload"
   [[ -z "$dc" ]] && continue
@@ -444,7 +453,7 @@ expect_config "${BASE_TOPIC}/sdd_3/config" \
   '.device_class == "duration" and .unit_of_measurement == "ms"'
 # config-driven: percentage unit, no device class (Intel 232)
 expect_config "${BASE_TOPIC}/sdc_232/config" \
-  '.device_class == "" and .unit_of_measurement == "%"'
+  '(has("device_class") | not) and .unit_of_measurement == "%" and (.device | has("serial") | not) and .device.serial_number == .device.identifiers[0]'
 # config-driven: data_size class with bytes unit (Kingston 241)
 expect_config "${BASE_TOPIC}/sdb_241/config" \
   '.device_class == "data_size" and .unit_of_measurement == "B"'
